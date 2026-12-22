@@ -1,138 +1,204 @@
-# Academia com Pagamentos
+# Gym Membership Payments
 
-Projeto prático full stack para estudar planos de academia e assinaturas recorrentes com Stripe, Express e Supabase.
-
-> Demo educacional com dados fictícios e Stripe em test mode. Não é um serviço de pagamentos pronto para produção nem uma apresentação comercial.
-
-[![Status](https://img.shields.io/badge/status-demo-blue)](https://github.com/murilotecoteco/gym-membership-payments)
 [![CI](https://github.com/murilotecoteco/gym-membership-payments/actions/workflows/ci.yml/badge.svg)](https://github.com/murilotecoteco/gym-membership-payments/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Live Demo](https://academia-com-pagamentos.onrender.com) · [Código-fonte](https://github.com/murilotecoteco/gym-membership-payments)
+A full-stack demo of recurring gym memberships: users sign up, subscribe through Stripe Checkout and manage their plan in the Stripe Billing Portal. Signed webhooks keep subscription state in sync with Supabase.
 
-## O que foi praticado
+**[Live demo](https://academia-com-pagamentos.onrender.com)** · **[Source code](https://github.com/murilotecoteco/gym-membership-payments)**
 
-- Cadastro, autenticação e gerenciamento de conta
-- Stripe Checkout e Billing Portal
-- Webhooks com validação de assinatura e idempotência
-- Sincronização de assinaturas no Supabase
-- Validação de entrada com Zod
-- Rate limiting, Helmet e logs estruturados
-- Testes automatizados com Jest e Supertest
+> Educational project using fictitious data and Stripe **test mode**. It is not production-ready and must not store real personal or financial data. The user interface is in Brazilian Portuguese.
 
-## Fluxo de pagamento
+## Features
 
-1. O usuário escolhe um plano.
-2. O backend valida o `plan_id` em uma allowlist server-side.
-3. O servidor cria uma Checkout Session no Stripe.
-4. O Stripe envia o evento ao webhook.
-5. O backend valida `Stripe-Signature` com `STRIPE_WEBHOOK_SECRET`.
-6. O evento validado atualiza a assinatura no Supabase de forma idempotente.
+- Sign-up, login and password recovery with Supabase Auth
+- Monthly, quarterly, semiannual and annual plans
+- Subscription checkout with Stripe Checkout
+- Self-service card, invoice and cancellation management with Stripe Billing Portal
+- "My account" page with plan status and next billing or end date
+- Webhook handling for activation, updates, cancellation and failed payments
 
-O redirecionamento do navegador após o checkout não é considerado prova de pagamento; o webhook é a fonte de verdade.
+## Tech stack
 
-## Como os pagamentos são protegidos
+| Layer | Technology |
+| --- | --- |
+| Frontend | HTML, CSS, vanilla JavaScript |
+| Backend | Node.js, Express 5 |
+| Auth and database | Supabase (PostgreSQL) |
+| Payments | Stripe |
+| Validation and security | Zod, Helmet, express-rate-limit |
+| Logging | Pino |
+| Testing and CI | Jest, Supertest, GitHub Actions |
+| Hosting | Render |
 
-- Chaves Stripe, Price IDs e segredo do webhook ficam somente no ambiente do servidor.
-- O cliente envia `plan_id`, nunca um `price_id` arbitrário.
-- A identidade vem do JWT validado, não de um `user_id` enviado pelo cliente.
-- Checkout e Billing Portal possuem rate limiting.
-- Identificadores internos, como `stripe_customer_id`, não são enviados ao frontend.
-- Testes usam mocks e não cobram cartões reais.
+## How it works
 
-## Resultado e aprendizados
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant S as Express API
+    participant St as Stripe
+    participant DB as Supabase
+    B->>S: POST /create-checkout-session (JWT, plan_id)
+    S->>DB: Validate JWT
+    S->>St: Create Checkout Session
+    S-->>B: Checkout URL
+    B->>St: Pay
+    St->>S: Signed webhook
+    S->>DB: Upsert payment and subscription
+```
 
-- **Resultado:** fluxo demonstrável de assinatura com Checkout, Billing Portal, webhook validado e sincronização no Supabase.
-- **Aprendizado:** pagamentos assíncronos, idempotência, validação server-side e testes offline com mocks.
+### Design decisions
 
-## Ambiente de testes
+- **Webhooks are the source of truth.** The success page redirect is not treated as proof of payment.
+- **The client never sends a price.** It sends a `plan_id`, checked against a server-side allowlist.
+- **Identity comes from the verified JWT**, not from a `user_id` in the request body.
+- **Redelivered events are safe.** Payments are upserted by `session_id` and subscriptions by `user_id`.
+- **Out-of-order events are handled.** On `customer.subscription.updated`, the server fetches the current subscription from Stripe instead of trusting the event snapshot.
+- **Failures trigger retries.** Failed subscription writes return HTTP 500, so Stripe redelivers the event.
 
-O projeto usa Stripe em **test mode**.
+## API
 
-Para testar localmente:
+| Method | Route | Auth | Description |
+| --- | --- | --- | --- |
+| `POST` | `/create-checkout-session` | JWT | Starts checkout. Body: `{ "plan_id": "mensal" }` |
+| `GET` | `/minha-assinatura` | JWT | Returns the user's subscription |
+| `POST` | `/create-portal-session` | JWT | Opens the Billing Portal |
+| `POST` | `/webhook` | Stripe signature | Receives Stripe events |
+
+Plan IDs are `mensal` (monthly), `trimestral` (quarterly), `semestral` (semiannual) and `anual` (annual). Checkout and portal routes are limited to 10 requests per minute per IP.
+
+## Getting started
+
+### Prerequisites
+
+- Node.js 20+
+- A Supabase project
+- A Stripe account in test mode
+- [Stripe CLI](https://docs.stripe.com/stripe-cli) for local webhooks
+
+### 1. Install
 
 ```bash
 git clone https://github.com/murilotecoteco/gym-membership-payments.git
 cd gym-membership-payments
 npm install
-npm test
+cp .env.example .env
+```
+
+### 2. Set up Supabase
+
+Run this in the SQL editor. The unique constraints on `session_id` and `user_id` are required by the upserts in `server.js`:
+
+```sql
+create table payments (
+  id         uuid primary key default gen_random_uuid(),
+  session_id text unique,
+  email      text,
+  amount     integer,
+  created_at timestamp default now(),
+  status     text,
+  user_id    uuid
+);
+
+create table subscriptions (
+  id                     uuid primary key default gen_random_uuid(),
+  user_id                uuid unique,
+  status                 text,
+  updated_at             timestamp default now(),
+  plan                   text,
+  stripe_session_id      text,
+  stripe_subscription_id text,
+  stripe_customer_id     text,
+  current_period_start   timestamptz,
+  current_period_end     timestamptz,
+  canceled_at            timestamptz,
+  cancel_at_period_end   boolean not null default false
+);
+
+-- Writes happen only on the server (the service role bypasses RLS).
+alter table payments enable row level security;
+alter table subscriptions enable row level security;
+
+create policy "User can view own payments" on payments
+  for select to authenticated using (auth.uid() = user_id);
+
+create policy "User can view own subscription" on subscriptions
+  for select to authenticated using (auth.uid() = user_id);
+```
+
+Then:
+
+1. Replace the project URL and anon key in `public/supabase.js` with your own. They must belong to the same project as `SUPABASE_URL`.
+2. Add `http://localhost:3000/redefinir-senha.html` under **Authentication > URL Configuration > Redirect URLs**.
+
+### 3. Set up Stripe
+
+1. Create one recurring price for each plan and copy the price IDs into `.env`.
+2. Enable the Customer Portal in the Dashboard.
+3. Forward webhooks and copy the printed `whsec_...` value into `.env`:
+
+```bash
+stripe listen --forward-to localhost:3000/webhook
+```
+
+For a deployed app, register `https://<your-domain>/webhook` with these events:
+
+- `checkout.session.completed`
+- `customer.subscription.updated`
+- `customer.subscription.deleted`
+- `invoice.payment_failed`
+
+### 4. Run
+
+```bash
 npm start
 ```
 
-Os testes executam offline com Jest, Supertest e mocks de Stripe/Supabase. Para testar webhooks localmente, use um `STRIPE_WEBHOOK_SECRET` de test mode fornecido pelo Stripe CLI.
+Open `http://localhost:3000`.
 
-Nunca use chaves live em desenvolvimento ou nos testes.
+### Test cards
 
-### Cartões de teste
+Use any future expiry date and any valid CVC. See [Stripe's testing docs](https://docs.stripe.com/testing) for more scenarios.
 
-Use qualquer data futura e um CVC válido:
-
-| Cenário | Número |
+| Scenario | Number |
 | --- | --- |
-| Pagamento aprovado | `4242 4242 4242 4242` |
-| Mastercard aprovada | `5555 5555 5555 4444` |
-| American Express aprovada | `3782 822463 10005` |
+| Successful payment (Visa) | `4242 4242 4242 4242` |
+| Successful payment (Mastercard) | `5555 5555 5555 4444` |
+| Declined payment | `4000 0000 0000 0002` |
 
-Consulte a [documentação oficial de testes do Stripe](https://docs.stripe.com/testing?locale=pt-BR) para recusas e cenários específicos.
+## Testing
 
-## Dados fictícios e limitações
-
-- Usuários, planos, assinaturas e transações do demo são fictícios ou de teste.
-- A aplicação não deve ser usada para armazenar registros financeiros ou pessoais reais.
-- O deploy público é uma demonstração, não um serviço de pagamentos pronto para produção.
-- Uma operação real exigiria monitoramento, backups, rotação de segredos, controles antifraude, alertas de webhook e processo de incidentes.
-- O plano gratuito do Supabase pode pausar o banco por inatividade e possui limites de quota.
-
-## Stack
-
-| Camada | Tecnologia |
-| --- | --- |
-| Frontend | HTML5, CSS3 e JavaScript vanilla |
-| Backend | Node.js e Express |
-| Validação | Zod |
-| Segurança | Helmet e express-rate-limit |
-| Banco | Supabase/PostgreSQL |
-| Pagamentos | Stripe Checkout, Webhooks e Billing Portal |
-| Testes | Jest e Supertest |
-| Deploy | Render |
-
-## Variáveis de ambiente
-
-```env
-STRIPE_SECRET_KEY=
-STRIPE_WEBHOOK_SECRET=
-STRIPE_PRICE_MENSAL=
-STRIPE_PRICE_TRIMESTRAL=
-STRIPE_PRICE_SEMESTRAL=
-STRIPE_PRICE_ANUAL=
-SUPABASE_URL=
-SUPABASE_SERVICE_KEY=
-BASE_URL=http://localhost:3000
+```bash
+npm test
 ```
 
-## Estrutura
+Tests run offline with mocked Stripe and Supabase clients, so no credentials are needed. They cover authentication, plan validation, webhook signature rejection, error responses and utility functions. The success paths of the webhook handlers are not covered yet.
+
+## Project structure
 
 ```text
-├── public/                 # Frontend
-├── tests/                  # Unitários e integração
-├── server.js               # API Express
-├── supabaseClient.js       # Cliente Supabase
-├── utils.js                # Regras compartilhadas
+├── public/              # Static frontend
+├── tests/               # Unit and integration tests, Supabase mock
+├── __mocks__/           # Stripe mock
+├── server.js            # Express API and webhook handlers
+├── supabaseClient.js    # Server-side Supabase client
+├── utils.js             # Shared helpers
 ├── .env.example
-└── .github/workflows/ci.yml
+└── .github/workflows/   # CI
 ```
+
+## Limitations
+
+- Not prepared for real payments: no monitoring, alerting, backups, anti-fraud controls or incident process.
+- Free hosting and database tiers may sleep or pause after inactivity, so the first request to the live demo can be slow.
 
 ## Roadmap
 
-- [x] Autenticação
-- [x] Stripe Checkout
-- [x] Webhooks
-- [x] Billing Portal
-- [x] Sincronização de assinaturas
-- [x] Rate limiting
-- [x] Testes automatizados
-- [ ] Painel administrativo
-- [ ] Histórico de pagamentos
+- [ ] Tests for webhook handler success paths
+- [ ] Admin dashboard
+- [ ] Payment history page
 
-## Licença
+## License
 
-Projeto educacional e de portfólio. Consulte o arquivo `LICENSE`.
+[MIT](LICENSE)
