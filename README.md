@@ -1,3 +1,5 @@
+
+https://github.com/user-attachments/assets/83cca5b5-fa08-4273-a5f6-003ae9e02d14
 # Gym Membership Payments
 
 [![CI](https://github.com/murilotecoteco/gym-membership-payments/actions/workflows/ci.yml/badge.svg)](https://github.com/murilotecoteco/gym-membership-payments/actions/workflows/ci.yml)
@@ -9,7 +11,20 @@ A full-stack demo of recurring gym memberships: users sign up, subscribe through
 
 > Educational project using fictitious data and Stripe **test mode**. It is not production-ready and must not store real personal or financial data. The user interface is in Brazilian Portuguese.
 
+## VIDEO 
+
+https://github.com/user-attachments/assets/979ed269-b690-4321-af5c-c1ff49072bed
+
 ## Features
+
+
+
+
+
+
+
+
+
 
 - Sign-up, login and password recovery with Supabase Auth
 - Monthly, quarterly, semiannual and annual plans
